@@ -19,9 +19,14 @@ The platform pins the exact release it is built against, and its [Security Polic
 
 ## Reporting a vulnerability
 
-Email [security@hegemony.sh](mailto:security@hegemony.sh) for initial contact
-and to arrange a confidential way to share sensitive details. GitHub private
-vulnerability reporting is turned on for this repository once it is public.
+Use [GitHub private vulnerability reporting](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/security/advisories/new)
+to report a vulnerability in this repository. The HTTPS form keeps the report
+private to the reporter and authorized advisory collaborators until publication.
+You can also open **Security → Advisories → Report a vulnerability** in this
+repository. A GitHub account is required.
+
+If you cannot use GitHub, email [security@hegemony.sh](mailto:security@hegemony.sh)
+for initial contact and to arrange a confidential way to share sensitive details.
 Do not send sensitive exploit details in unencrypted email or public issues.
 
 Please include as much detail as you can safely share:

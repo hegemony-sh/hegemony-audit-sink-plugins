@@ -28,8 +28,8 @@ env:
 # for a public repository, so leaving the variable unset costs nothing. No job
 # here needs the self-hosted host: each runs on a stock ubuntu-latest image.
 #
-# WARNING, fork pull requests. This repository is private for now; once it is
-# public, anyone can open a pull request from a fork, and this workflow starts on `pull_request` and runs
+# WARNING, fork pull requests. This repository is public, so anyone can open a
+# pull request from a fork, and this workflow starts on `pull_request` and runs
 # the version of the file the pull request carries (which can name any runner
 # itself, so nothing in this file can prevent it). With CI_RUNNER set to
 # `self-hosted`, that is a fork's code running on our own host. Either leave

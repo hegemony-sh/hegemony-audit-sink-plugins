@@ -8,6 +8,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 # hegemony-audit-sink-plugins
 
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue.svg)](LICENSE)
+[![CI](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/actions/workflows/ci.yml)
+[![REUSE status](https://api.reuse.software/badge/github.com/hegemony-sh/hegemony-audit-sink-plugins)](https://api.reuse.software/info/github.com/hegemony-sh/hegemony-audit-sink-plugins)
+[![Latest release](https://img.shields.io/github/v/release/hegemony-sh/hegemony-audit-sink-plugins?label=Release)](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/releases)
+[![FOSSA license scan](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fhegemony-sh%2Fhegemony-audit-sink-plugins.svg?type=shield&issueType=license)](https://app.fossa.com/projects/git%2Bgithub.com%2Fhegemony-sh%2Fhegemony-audit-sink-plugins?ref=badge_shield&issueType=license)
+[![FOSSA security scan](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fhegemony-sh%2Fhegemony-audit-sink-plugins.svg?type=shield&issueType=security)](https://app.fossa.com/projects/git%2Bgithub.com%2Fhegemony-sh%2Fhegemony-audit-sink-plugins?ref=badge_shield&issueType=security)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hegemony-sh/hegemony-audit-sink-plugins/badge)](https://scorecard.dev/viewer/?uri=github.com/hegemony-sh/hegemony-audit-sink-plugins)
 
 The audit sink SDK and sink plugin wheels for
 [Hegemony](https://github.com/hegemony-sh/hegemony). An **audit sink** sends
@@ -17,7 +23,8 @@ server.
 
 **Status: in development.** The plugin contract is drafted; no sink type
 ships yet. The platform side (the audit journal and the dispatcher that calls
-the sinks) is not built yet either. The repository is private for now.
+the sinks) is not built yet either. Until a sink type ships, a release holds
+only the contract, so there is nothing to install into a Hegemony instance yet.
 
 | Package | What it is | Installed |
 |---------|------------|-----------|
@@ -53,7 +60,10 @@ the [SDK README](packages/audit_sink_sdk/README.md).
 
 The SDK and the plugin wheels are released together under one tag, `vX.Y.Z`,
 when a releasable change merges to `main` (see
-[CONTRIBUTING.md](CONTRIBUTING.md#releasing)). The line is `0.x`: the contract
+[CONTRIBUTING.md](CONTRIBUTING.md#releasing)). Each release is published as
+GitHub release assets (wheels and a `SHA256SUMS` file, with a build provenance
+attestation), not on PyPI; see the
+[Releases page](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/releases). The line is `0.x`: the contract
 (`SDK_ABI_VERSION`) may change in a minor release until it reaches 1.0.
 
 ## Development
