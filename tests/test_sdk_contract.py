@@ -96,8 +96,9 @@ def test_ack_and_errors_refuse_negative_counts():
         sdk.BatchAck(accepted=-1)
     with pytest.raises(ValueError):
         sdk.PermanentDeliveryError("refused", accepted=-1)
-    with pytest.raises(ValueError):
-        sdk.RetryableDeliveryError("busy", retry_after=-1.0)
+    for delay in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="finite"):
+            sdk.RetryableDeliveryError("busy", retry_after=delay)
 
 
 def test_error_classes_carry_partial_progress():
@@ -175,3 +176,13 @@ def test_sdk_imports_nothing_heavy():
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_packages_are_marked_typed():
+    """PEP 561: without the marker, type checkers treat the contract as untyped."""
+    from pathlib import Path
+
+    import hegemony_audit_sink_core
+
+    for module in (sdk, hegemony_audit_sink_core):
+        assert (Path(module.__file__).parent / "py.typed").is_file(), module.__name__

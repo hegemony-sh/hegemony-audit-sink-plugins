@@ -57,6 +57,7 @@ def main() -> None:
         code = f"""
 from importlib import import_module
 from importlib.metadata import distribution, entry_points
+from pathlib import Path
 
 # Every wheel declares its licence and carries the texts it names
 # (dist-info/licenses/, from license-files).
@@ -73,7 +74,10 @@ for name, expression in {expected_licenses()!r}.items():
 
 modules = {EXPECTED_MODULES!r}
 for module in modules:
-    import_module(module)
+    imported = import_module(module)
+    # PEP 561: the marker makes type checkers read the wheel's annotations.
+    marker = Path(imported.__file__).parent / "py.typed"
+    assert marker.is_file(), (module, "no py.typed")
 
 entries = entry_points(group="hegemony.audit_sinks")
 names = {{entry.name for entry in entries}}

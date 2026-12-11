@@ -16,6 +16,8 @@ bodies: the platform shows them to administrators and writes them to its log.
 
 from __future__ import annotations
 
+import math
+
 
 class DeliveryError(Exception):
     """Base class of the errors a sink raises for an undelivered batch."""
@@ -38,8 +40,8 @@ class RetryableDeliveryError(DeliveryError):
     def __init__(
         self, message: str, *, accepted: int = 0, retry_after: float | None = None
     ) -> None:
-        if retry_after is not None and retry_after < 0:
-            raise ValueError("retry_after must not be negative")
+        if retry_after is not None and not (math.isfinite(retry_after) and retry_after >= 0):
+            raise ValueError("retry_after must be a finite, non-negative number of seconds")
         super().__init__(message, accepted=accepted)
         self.retry_after = retry_after
 
