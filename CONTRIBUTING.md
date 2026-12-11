@@ -108,51 +108,89 @@ Open pull requests against `main`. Commit messages follow
 [Conventional Commits](https://www.conventionalcommits.org/), and commitlint
 (`commitlint.config.mjs`) checks every commit of a pull request. The scope is
 optional: lower-case letters, digits and single dashes, at most 20 characters,
-for example `fix(core-transports): ...` or `docs: ...`.
+for example `fix(core): ...` or `docs: ...`.
 
-A merge to `main` is a release, and the commit type decides whether there is
-one, so choose it for what the change does to the published wheels; the table
-under [Releasing](#releasing) lists the rules. A change to a plugin's behaviour
+Commits decide releases: at the next release, a `fix`, `perf` or `feat`
+commit, or a revert, publishes a new version of each package whose directory
+it touches, and the other types publish nothing. So choose the type for what
+the change does to the published wheels; the table under
+[Releasing](#releasing) lists the rules. A revert counts only when its message
+carries the `This reverts commit <sha>.` line that `git revert` writes; a bare
+`revert:` header releases nothing. A change to a plugin's behaviour
 is `fix` or `feat`. Documentation, CI and test changes are `docs`, `ci` and
 `test`, and release nothing.
 
 Audit sinks send audit entries to syslog servers, HTTP collectors and
 OpenTelemetry endpoints. Tests and documentation use example hosts (`example.com`, `example.org`, or a subdomain
 of them) and synthetic credentials, never a real address, hostname, token or
-webhook URL, even one that no longer works.
+collector URL, even one that no longer works.
 
 ## Releasing
 
-A merge to `main` is a release. The `Release` workflow calls the shared
+A maintainer starts a release with `task release:run` (the `Release` workflow
+on `main`); merges collect on `main` until then. `task release:scope` shows
+beforehand what a release would bump.
+
+The workflow first lists the packages to release (`scripts/release_scope.py`):
+those with a releasable commit (see the table below) that touches the
+package's directory since the last tag, plus every plugin when the SDK is one
+of them, because each plugin pins the SDK's exact version. No plugin depends on
+another plugin: a preset names its base sink type, which the platform resolves
+when it loads the sinks, so a core sinks release does not release a preset
+pack. The paths
+decide, not the scope: a commit that changes only files outside the package
+directories, such as a `fix(ci)` touching only workflows, releases nothing.
+When no package qualifies the run stops there. Otherwise it calls the shared
 [`plugin-release.yml`](https://github.com/hegemony-sh/hegemony-github-workflows)
 workflow, which runs [semantic-release](https://semantic-release.gitbook.io/):
 it reads the Conventional Commits since the last tag, derives the next
-version from them, bumps every package and SDK pin (`scripts/set_version.py`),
-refreshes `uv.lock`, builds and smoke-installs the wheels, prepends
-`CHANGELOG.md`, commits `chore(release): X.Y.Z [skip ci]`, tags `vX.Y.Z` and
-publishes the wheels plus `SHA256SUMS` as the GitHub Release. There is no
-manual step any more: do not bump versions or push `v*` tags by hand.
+version from them, sets it on the packages to release and moves every plugin's
+SDK pin to the SDK's version (`scripts/set_version.py --since`), refreshes
+`uv.lock`, prepends each released package's own `CHANGELOG.md`
+(`scripts/package_changelog.py`) and the repository's, builds a wheel and an
+sdist of every package and smoke-installs the wheels together, keeps only the
+released packages' wheels and sdists (`scripts/prune_dist.py`), commits
+`chore(release): X.Y.Z [skip ci]`, tags `vX.Y.Z` and publishes those files and
+`SHA256SUMS` as the GitHub Release. The release notes end with a table of
+every package and its version at the tag, marking the ones the release
+publishes (`scripts/release_scope.py --notes`): the tag names a snapshot of the
+repository, and each package's version is the tag that last published it. A
+package left out keeps its version, so versions can skip numbers (a plugin can
+go from 0.3.5 to 0.5.0); the tag names the release, which the Hegemony
+platform pins. Once the Release is published, the `pypi` job of `release.yml`
+uploads the same wheels and sdists to PyPI with trusted publishing and PEP 740
+attestations; it runs in the `pypi` environment, so a required reviewer
+approves it. Do not bump versions or push `v*` tags by hand.
 
-| Commits since the last tag | Release |
+| Commits since the last tag (touching a package) | Release |
 |---|---|
-| `fix`, `perf`, `revert` | patch |
+| `fix`, `perf`, a revert with its `This reverts commit <sha>.` line | patch |
 | `feat` | minor |
-| breaking change (`feat!:`, `fix!:` or a `BREAKING CHANGE:` footer) | **minor, while the major is 0** |
+| breaking change (any type with `!`, such as `feat!:` or `refactor!:`, or a `BREAKING CHANGE:` footer) | **minor, while the major is 0** |
 | `chore`, `docs`, `ci`, `test`, `refactor`, `build`, `style` | none |
 
 The 0.x rule is the `"breaking": true` entry in `.releaserc.json`'s
 `releaseRules`; once the packages reach 1.0, change its `release` to
-`major`. Deleting it is not enough: the rules are tried in order and the
-first match wins, so a breaking `feat` would still match the `feat` rule and
-release a minor.
+`major`. Deleting it is not enough: the analyzer applies every matching
+rule and keeps the largest, so a breaking `feat` would still release a minor
+through the `feat` rule. The list has no `"release": false` rules, because a
+matching one overrides all the others: a breaking `refactor!:` would release
+nothing.
 
 Releases are immutable. The pipeline refuses to run when a GitHub Release for
 the next tag already exists and never replaces published assets: fix forward
 with a new commit, which becomes the next release. The shared workflow creates
-a build-provenance attestation for the wheels and `SHA256SUMS` only while the
-repository is public, because GitHub attestations need a public repository (or
-an Enterprise plan), so a release cut while the repository was private ships
-checksums only.
+a build-provenance attestation for the wheels, sdists and `SHA256SUMS` only
+while the repository is public, because GitHub attestations need a public
+repository (or an Enterprise plan), so a release cut while the repository was
+private ships checksums only.
+
+If the `pypi` job fails after the GitHub Release is published, re-run that
+job: it uploads with `skip-existing`, so files already on PyPI are left as
+they are. It downloads the files from the published GitHub Release and checks
+them against `SHA256SUMS` and their attestations, so a re-run works for as
+long as GitHub re-runs the run (30 days); after that, upload by hand as
+described below. PyPI never accepts a file name twice, even after a delete.
 
 One failure a re-run cannot repair: semantic-release pushes the release
 commit and the `vX.Y.Z` tag before it publishes the GitHub Release, so if
@@ -161,7 +199,45 @@ next run reads the tag as the last release. Publish that tag's assets by hand
 from a checkout of the tag, as the shared workflow's
 [README](https://github.com/hegemony-sh/hegemony-github-workflows#recovering-a-tag-without-a-release)
 describes (`gh release create vX.Y.Z --verify-tag ... dist/*.whl
-dist/SHA256SUMS` after rebuilding the wheels at that tag).
+dist/*.tar.gz dist/SHA256SUMS` after rebuilding the wheels and sdists at that
+tag and keeping only that release's packages with
+`uv run python scripts/prune_dist.py X.Y.Z`, with `SHA256SUMS` covering
+`*.whl *.tar.gz`). The `pypi` job does not
+run for such a tag.
+
+When the `pypi` job cannot do the upload, a maintainer uploads that Release's
+files to PyPI by hand. This covers a tag recovered by hand (the job does not
+run for it), a Release cut while the repository was private (it has no
+attestations, and the job refuses files without one), and a failed `pypi` job
+whose run is older than 30 days (GitHub no longer re-runs it):
+
+```bash
+(
+  set -euo pipefail
+  mkdir pypi-upload
+  cd pypi-upload
+  gh release download vX.Y.Z --repo hegemony-sh/hegemony-audit-sink-plugins \
+    --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
+  sha256sum --check --strict SHA256SUMS
+  shopt -s nullglob
+  files=(*.whl *.tar.gz)
+  for file in "${files[@]}"; do
+    awk -v f="$file" '$2 == f {found = 1} END {exit !found}' SHA256SUMS || { echo "${file} is not in SHA256SUMS" >&2; exit 1; }
+  done
+  TWINE_USERNAME=__token__ uvx twine upload --skip-existing "${files[@]}"
+)
+```
+
+The subshell stops at the first failed step, so nothing is uploaded unless
+every file downloaded, matched `SHA256SUMS` and is listed there.
+
+Check the files with `gh attestation verify` first when the Release has
+attestations. A PyPI token scoped to one project can upload only that
+project, and the command above uploads every project in the Release. So
+either create a short-lived account-wide token, paste it when twine asks for
+the password and delete it right after, or keep project tokens and run the
+upload once per project with only that project's files. A hand upload
+carries no PEP 740 attestations.
 
 The shared workflow is pinned by commit in `.github/workflows/release.yml`;
 a change merged to it reaches this repository through a pull request that

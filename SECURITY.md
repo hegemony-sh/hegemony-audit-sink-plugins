@@ -13,15 +13,20 @@ This repository holds the audit sink SDK and plugin wheels of [Hegemony](https:/
 
 ## Supported versions
 
-Every package in this repository is released together under one version, `vX.Y.Z`, from the `main` branch. There are no maintenance branches: a security fix is merged to `main` and published as a new release, which is a patch release for a fix. Releases are immutable and are never changed after they are published, so run the newest release.
+Releases of this repository are tagged `vX.Y.Z` and cut from the `main` branch. Each release bumps only the packages that changed (and every plugin when the SDK changes), so packages can skip versions; each package's `CHANGELOG.md` lists its own releases. There are no maintenance branches: a security fix is merged to `main` and published as a new release, which is a patch release for a fix. Releases are immutable and are never changed after they are published, so run the newest release.
 
 The platform pins the exact release it is built against, and its [Security Policy](https://github.com/hegemony-sh/hegemony/blob/main/SECURITY.md#supported-versions) sets which Hegemony versions receive security fixes.
 
 ## Reporting a vulnerability
 
-Email [security@hegemony.sh](mailto:security@hegemony.sh) for initial contact
-and to arrange a confidential way to share sensitive details. GitHub private
-vulnerability reporting is turned on for this repository once it is public.
+Use [GitHub private vulnerability reporting](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/security/advisories/new)
+to report a vulnerability in this repository. The HTTPS form keeps the report
+private to the reporter and authorized advisory collaborators until publication.
+You can also open **Security → Advisories → Report a vulnerability** in this
+repository. A GitHub account is required.
+
+If you cannot use GitHub, email [security@hegemony.sh](mailto:security@hegemony.sh)
+for initial contact and to arrange a confidential way to share sensitive details.
 Do not send sensitive exploit details in unencrypted email or public issues.
 
 Please include as much detail as you can safely share:
