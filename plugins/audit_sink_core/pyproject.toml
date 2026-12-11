@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[project]
+name = "hegemony-audit-sink-core"
+version = "0.0.0"
+description = "Core audit sinks for Hegemony (syslog, HTTPS, OTLP; in development)"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE-*.txt"]
+requires-python = ">=3.11"
+dependencies = [
+    "hegemony-audit-sink-sdk==0.0.0",
+]
+
+[project.entry-points."hegemony.audit_sinks"]
+core_sinks = "hegemony_audit_sink_core:register"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "hegemony_audit_sink_core"
+module-root = "src"

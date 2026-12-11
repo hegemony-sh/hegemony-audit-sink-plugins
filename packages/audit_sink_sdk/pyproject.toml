@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[project]
+name = "hegemony-audit-sink-sdk"
+version = "0.0.0"
+description = "Public SDK for Hegemony audit sink plugins"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE-*.txt"]
+requires-python = ">=3.11"
+# No dependencies: this package must never import FastAPI, SQLAlchemy, Temporal
+# or any Hegemony internals, so plugin wheels can depend on it alone.
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.9,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "hegemony_audit_sink_sdk"
+module-root = "src"
