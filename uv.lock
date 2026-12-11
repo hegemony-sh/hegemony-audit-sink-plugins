@@ -74,7 +74,7 @@ wheels = [
 
 [[package]]
 name = "hegemony-audit-sink-core"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "plugins/audit_sink_core" }
 dependencies = [
     { name = "hegemony-audit-sink-sdk" },
@@ -112,7 +112,7 @@ dev = [
 
 [[package]]
 name = "hegemony-audit-sink-sdk"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "packages/audit_sink_sdk" }
 
 [[package]]

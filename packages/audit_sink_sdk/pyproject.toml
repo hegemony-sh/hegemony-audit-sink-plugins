@@ -5,7 +5,7 @@
 
 [project]
 name = "hegemony-audit-sink-sdk"
-version = "0.0.0"
+version = "0.1.0"
 description = "Public SDK for Hegemony audit sink plugins"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

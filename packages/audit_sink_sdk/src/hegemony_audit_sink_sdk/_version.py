@@ -13,5 +13,5 @@ change ships as a new minor release.
 
 from __future__ import annotations
 
-__version__ = "0.0.0"
+__version__ = "0.1.0"
 SDK_ABI_VERSION = 1

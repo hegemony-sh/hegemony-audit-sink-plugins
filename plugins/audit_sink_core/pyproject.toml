@@ -5,7 +5,7 @@
 
 [project]
 name = "hegemony-audit-sink-core"
-version = "0.0.0"
+version = "0.1.0"
 description = "Core audit sinks for Hegemony (syslog, HTTPS, OTLP; in development)"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: System :: Systems Administration",
 ]
 dependencies = [
-    "hegemony-audit-sink-sdk==0.0.0",
+    "hegemony-audit-sink-sdk==0.1.0",
 ]
 
 [project.urls]
