@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[project]
+name = "hegemony-audit-sink-plugins-workspace"
+version = "0.1.0"
+description = "Workspace for the Hegemony audit sink SDK and sink plugin wheels"
+readme = "README.md"
+license = { text = "AGPL-3.0-or-later" }
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pre-commit>=3.8.0",
+    "pytest>=9.0.3",
+    "pytest-asyncio>=0.23.0",
+    "reuse>=6.2.0",
+    "ruff>=0.14.13",
+    "ty>=0.0.14",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+    "packages/audit_sink_sdk",
+    "plugins/audit_sink_core",
+]
+
+[tool.uv.sources]
+hegemony-audit-sink-sdk = { workspace = true }
+hegemony-audit-sink-core = { workspace = true }
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+exclude = [".venv", "build", "dist", "__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = [
+    "hegemony_audit_sink_sdk",
+    "hegemony_audit_sink_core",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = ["packages", "plugins", "tests", "scripts"]
+exclude = ["**/__pycache__", ".venv", "dist", "build"]
