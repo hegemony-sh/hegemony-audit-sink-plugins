@@ -70,6 +70,12 @@ The packages are published on PyPI. Every
 carries the same wheels and sdists, a `SHA256SUMS` file and a build provenance
 attestation.
 
+No Hegemony release pins this repository yet, so no platform release has been
+tested with these packages.
+[hegemony.sh/docs/compatibility](https://hegemony.sh/docs/compatibility) lists
+it as not pinned, with its newest release, and will show the pinned release
+once the platform adopts one.
+
 ## Development
 
 ```bash
