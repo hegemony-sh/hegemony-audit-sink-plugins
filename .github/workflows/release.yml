@@ -142,3 +142,29 @@ jobs:
           attestations: true # PEP 740 attestations, shown on PyPI
           print-hash: true
           skip-existing: true
+
+  # skip-existing passes a run that uploaded nothing, so check what PyPI
+  # serves: every released file, with the Release's sha256. A file with no
+  # PEP 740 provenance (uploaded by hand) is a warning. PyPI's API can lag the
+  # upload, so a missing file is asked for again, a bounded number of times.
+  # A job of its own, so nothing but the upload runs with the OIDC token.
+  pypi-verify:
+    name: Check PyPI serves the released files
+    needs: [release, pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Compare PyPI with the Release's SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          gh release download "v${VERSION}" --repo "$REPOSITORY" --dir "$RUNNER_TEMP" \
+            --pattern SHA256SUMS
+          python3 -I scripts/verify_pypi_release.py "$RUNNER_TEMP/SHA256SUMS"
