@@ -103,6 +103,15 @@ class _Registry:
         self.types[kwargs["sink_type"]] = kwargs
 
 
+def test_register_refuses_an_older_platform_abi():
+    registry = _Registry()
+    registry.api_version = core.REQUIRED_ABI - 1
+
+    with pytest.raises(RuntimeError, match="needs audit sink SDK ABI 2 or later"):
+        core.register(registry)
+    assert registry.types == {}
+
+
 def test_entry_point_is_declared():
     names = {entry.name: entry.value for entry in entry_points(group="hegemony.audit_sinks")}
     assert names.get("core_sinks") == "hegemony_audit_sink_core:register"

@@ -19,9 +19,22 @@ from hegemony_audit_sink_sdk import AuditSinkPluginRegistry
 
 from . import https, otlp, presets, syslog
 
+#: The oldest platform ABI these sinks run on: they call
+#: ``AuditSinkServices.resolve_destination``, added in ABI 2.
+REQUIRED_ABI = 2
+
 
 def register(registry: AuditSinkPluginRegistry) -> None:
-    """Register the core sink types and presets."""
+    """Register the core sink types and presets.
+
+    Refuses a platform older than ``REQUIRED_ABI``, so the plugin fails to
+    load with a clear message instead of failing every delivery later.
+    """
+    if registry.api_version < REQUIRED_ABI:
+        raise RuntimeError(
+            f"hegemony-audit-sink-core needs audit sink SDK ABI {REQUIRED_ABI} or later; "
+            f"this platform offers ABI {registry.api_version}"
+        )
     registry.register_sink_type(
         sink_type=syslog.SINK_TYPE,
         display_name="Syslog",

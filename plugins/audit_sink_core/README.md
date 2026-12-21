@@ -45,6 +45,12 @@ Error messages name the HTTP status and, where the receiver gives one, a short
 error code (such as Elasticsearch's error type). They never quote the
 receiver's error text, which can repeat part of the request.
 
+## Platform version
+
+These sinks need audit sink SDK ABI 2 (`resolve_destination`). On a platform
+that offers an older ABI the plugin refuses to load, with an error naming both
+versions, rather than loading and failing every delivery.
+
 ## Connecting
 
 Every connection starts with the platform's destination check: the platform
