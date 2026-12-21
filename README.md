@@ -20,15 +20,15 @@ Hegemony's audit entries to an outside system, such as a SIEM (Security
 Information and Event Management system) like Splunk or Elastic, or a syslog
 server.
 
-**Status: in development.** The plugin contract is drafted; no sink type
-ships yet. The platform side (the audit journal and the dispatcher that calls
-the sinks) is not built yet either. Until a sink type ships, a release holds
-only the contract, so there is nothing to install into a Hegemony instance yet.
+**Status: alpha.** The core package ships the `syslog`, `https` and `otlp`
+sink types and the Splunk HEC and Elasticsearch presets. The platform's
+dispatcher that calls them is in review in the Hegemony repository; sinks are
+set up there under **Settings → Audit Streaming**.
 
 | Package | What it is | Installed |
 |---------|------------|-----------|
 | [`hegemony-audit-sink-sdk`](https://pypi.org/project/hegemony-audit-sink-sdk/) | The plugin contract: registry protocol, event and batch types, delivery errors, injected platform services, ABI version. No dependencies. | With the platform |
-| [`hegemony-audit-sink-core`](https://pypi.org/project/hegemony-audit-sink-core/) | The core sink types. Planned: `syslog` (TLS), `https` with Splunk HEC and Elastic presets, and `otlp`. Registers nothing yet. | With the platform |
+| [`hegemony-audit-sink-core`](https://pypi.org/project/hegemony-audit-sink-core/) | The core sink types: `syslog` (TLS or TCP), `https` with Splunk HEC and Elasticsearch presets, and `otlp`. | With the platform |
 
 ## Scope
 
