@@ -14,4 +14,5 @@ change ships as a new minor release.
 from __future__ import annotations
 
 __version__ = "0.1.0"
-SDK_ABI_VERSION = 1
+#: 2: ``AuditSinkServices.resolve_destination``, which sinks now rely on.
+SDK_ABI_VERSION = 2
