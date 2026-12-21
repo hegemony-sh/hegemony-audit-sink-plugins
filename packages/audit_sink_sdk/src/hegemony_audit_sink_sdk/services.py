@@ -50,11 +50,26 @@ class AuditSinkServices(Protocol):
         certificate and key, given as secret references, enable mutual TLS.
         """
 
+    async def resolve_destination(self, host: str, port: int) -> list[str]:
+        """The addresses of ``host`` the sink may connect to, as IP address strings.
+
+        Call it before every new connection and connect to one of the returned
+        addresses, never to ``host`` again: a second lookup could answer an
+        address the platform did not check. Keep ``host`` for TLS (SNI and the
+        certificate's name) and for an HTTP ``Host`` header.
+
+        Raises ``PermissionError`` when the platform does not allow connecting
+        there (loopback, link-local and cloud metadata addresses, unless an
+        administrator allowed them): a configuration problem. Raises
+        ``OSError`` when the name does not resolve: that may pass.
+        """
+
     def check_destination(self, host: str, port: int) -> None:
         """Raise ``PermissionError`` when the platform does not allow connecting there.
 
-        Call it before every new connection. It refuses loopback, link-local
-        and cloud metadata addresses unless an administrator allowed them.
+        Deprecated: use :meth:`resolve_destination`. This check resolves the
+        name with a blocking call, and the sink then resolves it again to
+        connect, so the answer it checked may not be the one used.
         """
 
 
