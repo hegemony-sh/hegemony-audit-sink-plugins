@@ -1,3 +1,26 @@
+## [0.2.0](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/compare/v0.1.0...v0.2.0) (2026-12-21)
+
+### Features
+
+* **core:** add syslog, https and otlp sinks with Splunk and Elastic presets ([f187a76](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/commit/f187a76f91c6859267dd04a0c17de97f98aa86c0))
+* **sdk:** add resolve_destination, which returns the vetted addresses ([c6a14bb](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/commit/c6a14bbd5829cb770ac9431711c039e1e2c9f1dc))
+
+### Bug Fixes
+
+* **core:** check bulk answers, fall back on connect timeouts, quote no receiver text ([f5c5741](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/commit/f5c57415e73a46685cc4a241fd446b4cbd9cf2c4))
+* **core:** hold OTLP batches with rejected records and refuse bare ? or # in preset URLs ([d504f76](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/commit/d504f7608afb1b70fee193be744e9525efbe04fa))
+* **core:** pin connections, bound syslog writes and keep event content out of errors ([5bccdc0](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/commit/5bccdc03390bd1628e0dcc0cee6a0b8cda6739b2))
+* **core:** refuse to load on a platform older than SDK ABI 2 ([7843ccf](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/commit/7843ccf40c4be3c2867a96332e2d3c53710936e0))
+* **sdk:** raise SDK_ABI_VERSION to 2 for resolve_destination ([2a61b7a](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/commit/2a61b7a706e0ccaa457eb375c30a95343f3f6201))
+
+
+### Package versions at this tag
+
+| Package | Version | Published by this release |
+| --- | --- | --- |
+| `hegemony-audit-sink-sdk` | 0.2.0 | yes |
+| `hegemony-audit-sink-core` | 0.2.0 | yes |
+
 ## [0.1.0](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/compare/v0.0.0...v0.1.0) (2026-12-11)
 
 ### Features
