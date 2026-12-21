@@ -122,6 +122,9 @@ class _Services:
     def check_destination(self, host, port):
         return None
 
+    async def resolve_destination(self, host, port):
+        return ["192.0.2.10"]
+
 
 class _Registry:
     api_version = sdk.SDK_ABI_VERSION
@@ -146,7 +149,7 @@ async def test_a_sink_written_against_the_contract_round_trips():
     sent: list[int] = []
 
     async def send_batch(ctx: sdk.AuditSinkContext, batch: sdk.AuditEventBatch) -> sdk.BatchAck:
-        ctx.services.check_destination("collector.example.com", 6514)
+        assert await ctx.services.resolve_destination("collector.example.com", 6514)
         sent.extend(event.seq for event in batch.events[:2])
         return sdk.BatchAck(accepted=min(2, len(batch.events)))
 

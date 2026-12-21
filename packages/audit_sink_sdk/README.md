@@ -38,8 +38,9 @@ from hegemony_audit_sink_sdk import (
 
 async def send_batch(ctx: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
     host, port = ctx.config["host"], ctx.config["port"]
-    ctx.services.check_destination(host, port)
+    addresses = await ctx.services.resolve_destination(host, port)
     tls = await ctx.services.ssl_context()
+    # Connect to one of `addresses`; keep `host` for TLS (server_hostname / SNI).
     token = await ctx.services.resolve_secret_ref(ctx.config["token"], source="audit_sink.my_sink")
     ...  # send batch.events[i].body; never log the token or a body
     # Return what the receiver confirmed, from the start of the batch:
@@ -93,7 +94,7 @@ def register(registry: AuditSinkPluginRegistry) -> None:
 | `AuditEvent` | `id`, `seq`, `time`, `event_type`, `severity` (RFC 5424), `body` |
 | `AuditEventBatch` | Consecutive events, their `format` and `content_type` |
 | `EventFormat` | `hegemony.v1`, `cloudevents.v1`, `ocsf`, `ecs`, `cef` |
-| `AuditSinkServices` | `resolve_secret_ref`, `validate_secret_ref`, `ssl_context`, `check_destination` |
+| `AuditSinkServices` | `resolve_secret_ref`, `validate_secret_ref`, `ssl_context`, `resolve_destination` (and the deprecated `check_destination`) |
 
 `SDK_ABI_VERSION` is bumped only on an incompatible contract change; the
 platform passes its own as `registry.api_version`.
