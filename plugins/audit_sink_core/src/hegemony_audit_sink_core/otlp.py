@@ -11,8 +11,10 @@ to the collector's ``/v1/logs`` endpoint (OTLP/HTTP with
 string; ``event.name``, ``hegemony.audit.seq`` and ``hegemony.audit.id`` are
 attributes, and the resource names the service and the instance.
 
-A 2xx answer accepts the batch; records the collector reports as rejected in
-``partialSuccess`` are refused for good and not resent. 429, 502, 503 and 504
+A 2xx answer accepts the batch, unless ``partialSuccess`` reports rejected
+records: the answer does not say which, so the whole batch fails permanently
+and stays held for an administrator (the specification forbids resending it).
+429, 502, 503 and 504
 are retried (the retryable codes of the OTLP specification), honouring
 ``Retry-After``; anything else is permanent.
 """
@@ -21,7 +23,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import logging
 from typing import Any
 
 import httpx
@@ -50,8 +51,6 @@ from ._common import (
     retry_after_seconds,
     secret_ref_field,
 )
-
-logger = logging.getLogger(__name__)
 
 SINK_TYPE = "otlp"
 REQUEST_TIMEOUT_SECONDS = 25.0
@@ -215,9 +214,10 @@ async def send_batch(ctx: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
         rejected = int(response.json().get("partialSuccess", {}).get("rejectedLogRecords", 0))
     except (ValueError, AttributeError, TypeError):
         rejected = 0
-    if rejected:
-        logger.warning(
-            "OTLP collector rejected %d of %d audit records", rejected, len(batch.events)
+    if rejected > 0:
+        # The count does not say which records, so none is confirmed.
+        raise PermanentDeliveryError(
+            f"otlp: the collector rejected {rejected} of {len(batch.events)} records"
         )
     return BatchAck(accepted=len(batch.events))
 

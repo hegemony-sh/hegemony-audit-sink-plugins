@@ -37,9 +37,11 @@ the entry's id. How each sink reports back:
   the configuration changes. For Elasticsearch, the items of a bulk answer
   count: a duplicate (409) counts as delivered, a 429 or 5xx item retries from
   there, and any other item error stops the sink.
-- `otlp`: a 2xx answer delivers the batch, and records the collector reports as
-  rejected are logged, not resent. 429, 502, 503 and 504 are retried (the
-  codes the OTLP specification names); others are permanent.
+- `otlp`: a 2xx answer delivers the batch. If the collector reports rejected
+  records (`partialSuccess`), it does not say which, so the sink stops and the
+  whole batch stays held, as for a refused Elasticsearch item. 429, 502, 503
+  and 504 are retried (the codes the OTLP specification names); others are
+  permanent.
 
 Error messages name the HTTP status and, where the receiver gives one, a short
 error code (such as Elasticsearch's error type). They never quote the

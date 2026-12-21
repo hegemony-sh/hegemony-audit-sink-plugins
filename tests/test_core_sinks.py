@@ -653,7 +653,12 @@ def test_presets_refuse_a_path_or_a_bad_index():
         presets.splunk_hec_config({"url": "https://splunk.example/services", "token": TOKEN})
     with pytest.raises(ValueError, match="lower-case"):
         presets.elastic_config({"url": "https://e.example", "api_key": TOKEN, "index": "Audit"})
-    for url in ("https://e.example?pipeline=audit", "https://e.example#x"):
+    for url in (
+        "https://e.example?pipeline=audit",
+        "https://e.example#x",
+        "https://e.example?",
+        "https://e.example#",
+    ):
         with pytest.raises(ValueError, match="without a path or query"):
             presets.elastic_config({"url": url, "api_key": TOKEN})
         with pytest.raises(ValueError, match="without a path or query"):
@@ -691,6 +696,18 @@ async def test_otlp_sends_one_log_record_per_event(http):
     assert records[0]["severityNumber"] == 13
     assert records[0]["timeUnixNano"] == str(int(NOW.timestamp()) * 1_000_000_000)
     assert {"key": "hegemony.audit.seq", "value": {"intValue": "4"}} in records[0]["attributes"]
+
+
+async def test_otlp_partial_rejection_confirms_nothing(http):
+    answer = {"partialSuccess": {"rejectedLogRecords": "1", "errorMessage": "bad hunter2"}}
+    http(lambda request: httpx.Response(200, json=answer))
+    config = {"url": "https://collector.example:4318/v1/logs", "token": TOKEN, "gzip": False}
+
+    with pytest.raises(sdk.PermanentDeliveryError) as caught:
+        await otlp.send_batch(_ctx(config, SECRETS), _batch(4, 5))
+
+    assert caught.value.accepted == 0
+    assert str(caught.value) == "otlp: the collector rejected 1 of 2 records"
 
 
 @pytest.mark.parametrize(
