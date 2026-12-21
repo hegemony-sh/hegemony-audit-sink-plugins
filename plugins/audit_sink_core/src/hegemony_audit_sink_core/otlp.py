@@ -210,17 +210,23 @@ async def send_batch(ctx: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
         body = gzip.compress(body, compresslevel=6)
         request.headers["Content-Encoding"] = "gzip"
     response = await request.post(body)
+    _raise_for_status(response)
+    try:
+        rejected = int(response.json().get("partialSuccess", {}).get("rejectedLogRecords", 0))
+    except (ValueError, AttributeError, TypeError):
+        rejected = 0
+    if rejected:
+        logger.warning(
+            "OTLP collector rejected %d of %d audit records", rejected, len(batch.events)
+        )
+    return BatchAck(accepted=len(batch.events))
+
+
+def _raise_for_status(response: httpx.Response) -> None:
+    """Nothing for a 2xx; a retryable error for the OTLP retryable codes; else permanent."""
     status = response.status_code
     if 200 <= status < 300:
-        try:
-            rejected = int(response.json().get("partialSuccess", {}).get("rejectedLogRecords", 0))
-        except (ValueError, AttributeError, TypeError):
-            rejected = 0
-        if rejected:
-            logger.warning(
-                "OTLP collector rejected %d of %d audit records", rejected, len(batch.events)
-            )
-        return BatchAck(accepted=len(batch.events))
+        return
     message = f"otlp: {response_detail(response)}"
     if status in _RETRYABLE_STATUS:
         raise RetryableDeliveryError(
@@ -233,8 +239,7 @@ async def check(ctx: AuditSinkContext) -> None:
     """Send an empty export request: a collector answers it without storing anything."""
     request = await _prepare(ctx)
     response = await request.post(b'{"resourceLogs":[]}')
-    if response.status_code >= 300:
-        raise PermanentDeliveryError(f"otlp: HTTP {response.status_code}")
+    _raise_for_status(response)
 
 
 FORMATS = (EventFormat.HEGEMONY_JSON, EventFormat.CLOUDEVENTS_JSON)

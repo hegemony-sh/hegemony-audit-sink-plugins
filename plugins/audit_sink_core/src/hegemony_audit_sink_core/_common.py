@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import email.utils
+import http
 import math
 import re
 import ssl
@@ -167,9 +168,7 @@ def response_detail(response: httpx.Response) -> str:
     never carry event content. So only a short code is kept: Elasticsearch's
     ``error.type``, Splunk's numeric ``code`` or an OTLP ``code``.
     """
-    detail = f"HTTP {response.status_code}"
-    if response.reason_phrase:
-        detail += f" {response.reason_phrase}"
+    detail = status_text(response.status_code)
     try:
         payload = response.json()
     except ValueError:
@@ -178,11 +177,25 @@ def response_detail(response: httpx.Response) -> str:
         return detail
     error = payload.get("error")
     code = error.get("type") if isinstance(error, dict) else payload.get("code")
-    if isinstance(code, int) and not isinstance(code, bool):
-        code = str(code)
-    if isinstance(code, str) and _ERROR_CODE.match(code):
-        detail += f" ({code})"
-    return detail
+    safe = error_code(code)
+    return f"{detail} ({safe})" if safe else detail
+
+
+def status_text(status: int) -> str:
+    """``HTTP 503 Service Unavailable``: the standard phrase, never the receiver's own."""
+    try:
+        return f"HTTP {status} {http.HTTPStatus(status).phrase}"
+    except ValueError:
+        return f"HTTP {status}"
+
+
+def error_code(value: object) -> str | None:
+    """``value`` when it is a short code (letters, digits, ``_.:-``), else ``None``."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if isinstance(value, str) and _ERROR_CODE.match(value):
+        return value
+    return None
 
 
 async def pinned_request(
@@ -199,11 +212,11 @@ async def pinned_request(
 
     The URL's host is swapped for the vetted address, so nothing resolves the
     name again; SNI, the certificate check and the ``Host`` header still use
-    the name.
+    the name. A refused or timed-out connection moves on to the next address.
     """
     target = httpx.URL(url)
     headers = {**headers, "Host": target.netloc.decode("ascii")}
-    last: httpx.ConnectError | None = None
+    last: httpx.ConnectError | httpx.ConnectTimeout | None = None
     for address in addresses:
         try:
             return await client.request(
@@ -213,7 +226,9 @@ async def pinned_request(
                 content=content,
                 extensions={"sni_hostname": host},
             )
-        except httpx.ConnectError as exc:
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            # Nothing was sent yet, so another address is safe to try. A read or
+            # write timeout is not caught: the request may have arrived.
             if isinstance(connection_error(exc, ""), PermanentDeliveryError):
                 raise  # a TLS refusal: another address of the same name will not help
             last = exc

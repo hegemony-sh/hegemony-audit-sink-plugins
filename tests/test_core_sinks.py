@@ -431,6 +431,32 @@ async def test_https_tries_the_next_address_when_one_refuses(http):
     assert [request.url.host for request in seen] == ["192.0.2.10", "192.0.2.11"]
 
 
+async def test_https_tries_the_next_address_when_one_times_out(http):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "192.0.2.10":
+            raise httpx.ConnectTimeout("no answer", request=request)
+        return httpx.Response(200)
+
+    seen = http(handler)
+    services = FakeServices(addresses=["192.0.2.10", "192.0.2.11"])
+
+    await https.send_batch(_ctx({"url": "https://siem.example/in"}, services), _batch(1))
+
+    assert [request.url.host for request in seen] == ["192.0.2.10", "192.0.2.11"]
+
+
+async def test_a_read_timeout_is_not_sent_again_to_another_address(http):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    seen = http(handler)
+    services = FakeServices(addresses=["192.0.2.10", "192.0.2.11"])
+
+    with pytest.raises(sdk.RetryableDeliveryError, match="timed out"):
+        await https.send_batch(_ctx({"url": "https://siem.example/in"}, services), _batch(1))
+    assert len(seen) == 1  # the request may have arrived; the dispatcher retries it
+
+
 async def test_https_untrusted_certificate_is_permanent_and_not_retried_elsewhere(http):
     def handler(request: httpx.Request) -> httpx.Response:
         verify = ssl.SSLCertVerificationError(1, "verify failed")
@@ -462,6 +488,16 @@ async def test_https_errors_never_quote_the_receivers_text(http):
     with pytest.raises(sdk.RetryableDeliveryError) as caught:
         await https.send_batch(_ctx({"url": "https://siem.example/in"}), _batch(1))
     assert str(caught.value) == "https: HTTP 500 Internal Server Error"
+
+
+async def test_the_receivers_own_reason_phrase_is_not_quoted(http):
+    phrase = {"reason_phrase": b"bad value hunter2"}
+    http(lambda request: httpx.Response(400, extensions=phrase))
+
+    with pytest.raises(sdk.PermanentDeliveryError) as caught:
+        await https.send_batch(_ctx({"url": "https://siem.example/in"}), _batch(1))
+
+    assert str(caught.value) == "https: HTTP 400 Bad Request"
 
 
 async def test_https_connection_failure_retries(http):
@@ -569,11 +605,50 @@ async def test_elastic_item_errors_name_the_type_not_the_reason(http):
     assert "hunter2" not in str(caught.value)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        [],
+        {"errors": "yes"},
+        {"errors": True},
+        {"errors": True, "items": [{"create": {"status": 201}}, {"create": {"status": "busy"}}]},
+        {"errors": True, "items": [{"create": {"status": 201}}, {"create": None}]},
+    ],
+)
+async def test_an_answer_that_is_not_a_bulk_answer_is_retried(http, answer):
+    http(lambda request: httpx.Response(200, json=answer))
+    config = presets.elastic_config({"url": "https://elastic.example", "api_key": TOKEN})
+
+    with pytest.raises(sdk.RetryableDeliveryError) as caught:
+        await https.send_batch(_ctx(config, SECRETS), _batch(1, 2))
+
+    # Confirmed items before the malformed one still count.
+    assert caught.value.accepted == (1 if "items" in str(answer) else 0)
+
+
+async def test_an_unsafe_bulk_error_type_is_left_out(http):
+    item = {"status": 400, "error": {"type": "bad value [hunter2]"}}
+    answer = {"errors": True, "items": [{"create": item}]}
+    http(lambda request: httpx.Response(200, json=answer))
+    config = presets.elastic_config({"url": "https://elastic.example", "api_key": TOKEN})
+
+    with pytest.raises(sdk.PermanentDeliveryError) as caught:
+        await https.send_batch(_ctx(config, SECRETS), _batch(1))
+
+    assert str(caught.value) == "https: Elasticsearch refused an event: status 400"
+
+
 def test_presets_refuse_a_path_or_a_bad_index():
-    with pytest.raises(ValueError, match="without a path"):
+    with pytest.raises(ValueError, match="without a path or query"):
         presets.splunk_hec_config({"url": "https://splunk.example/services", "token": TOKEN})
     with pytest.raises(ValueError, match="lower-case"):
         presets.elastic_config({"url": "https://e.example", "api_key": TOKEN, "index": "Audit"})
+    for url in ("https://e.example?pipeline=audit", "https://e.example#x"):
+        with pytest.raises(ValueError, match="without a path or query"):
+            presets.elastic_config({"url": url, "api_key": TOKEN})
+        with pytest.raises(ValueError, match="without a path or query"):
+            presets.splunk_hec_config({"url": url, "token": TOKEN})
 
 
 async def test_https_check_fails_on_refused_credentials(http):
@@ -622,6 +697,24 @@ async def test_otlp_answers_map_to_retry_or_permanent(http, status, error):
     assert f"HTTP {status}" in str(caught.value)
     assert "(3)" in str(caught.value)
     assert "hunter2" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (503, sdk.RetryableDeliveryError),
+        (429, sdk.RetryableDeliveryError),
+        (401, sdk.PermanentDeliveryError),
+    ],
+)
+async def test_otlp_check_classifies_answers_like_a_send(http, status, error):
+    http(lambda request: httpx.Response(status, headers={"Retry-After": "30"}))
+
+    with pytest.raises(error) as caught:
+        await otlp.check(_ctx({"url": "https://collector.example/v1/logs"}))
+
+    if error is sdk.RetryableDeliveryError:
+        assert caught.value.retry_after == 30.0
 
 
 def test_timestamps_keep_microseconds():

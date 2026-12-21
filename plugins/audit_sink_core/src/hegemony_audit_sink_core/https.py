@@ -48,6 +48,7 @@ from ._common import (
     config_str,
     connection_error,
     destination,
+    error_code,
     https_url,
     pinned_request,
     response_detail,
@@ -196,24 +197,39 @@ async def _target(ctx: AuditSinkContext) -> _Target:
 
 
 def _elastic_accepted(response: httpx.Response, sent: int) -> int:
-    """Events accepted from the start of an Elasticsearch bulk answer."""
+    """Events accepted from the start of an Elasticsearch bulk answer.
+
+    The answer must look like one: an object with a boolean ``errors`` and,
+    when it is true, an ``items`` list of results with integer statuses. A
+    proxy that answers 200 with anything else has stored nothing, so the
+    batch is retried, keeping the events already confirmed.
+    """
     try:
         payload = response.json()
     except ValueError as exc:
         raise RetryableDeliveryError("https: the bulk answer is not JSON") from exc
-    if not payload.get("errors"):
+    if not isinstance(payload, dict) or not isinstance(payload.get("errors"), bool):
+        raise RetryableDeliveryError("https: the answer is not an Elasticsearch bulk answer")
+    if not payload["errors"]:
         return sent
+    items = payload.get("items")
+    if not isinstance(items, list):
+        raise RetryableDeliveryError("https: the bulk answer has no items")
     accepted = 0
-    for item in payload.get("items", []):
-        result = next(iter(item.values()), {}) if isinstance(item, dict) else {}
-        status = int(result.get("status", 0))
+    for item in items[:sent]:
+        result = next(iter(item.values()), None) if isinstance(item, dict) and item else None
+        if not isinstance(result, dict):
+            raise RetryableDeliveryError("https: a bulk item has no result", accepted=accepted)
+        status = result.get("status")
+        if not isinstance(status, int) or isinstance(status, bool):
+            raise RetryableDeliveryError("https: a bulk item has no status", accepted=accepted)
         if 200 <= status < 300 or status == 409:  # 409: stored by an earlier send
             accepted += 1
             continue
-        # Only the error type: the reason can quote the value it could not parse.
+        # Only a short error type: the reason can quote the value it could not parse.
         error = result.get("error")
-        kind = error.get("type") if isinstance(error, dict) else None
-        reason = f"status {status}" + (f" ({kind})" if isinstance(kind, str) and kind else "")
+        kind = error_code(error.get("type")) if isinstance(error, dict) else None
+        reason = f"status {status}" + (f" ({kind})" if kind else "")
         if status == 429 or status >= 500:
             raise RetryableDeliveryError(f"https: Elasticsearch: {reason}", accepted=accepted)
         raise PermanentDeliveryError(

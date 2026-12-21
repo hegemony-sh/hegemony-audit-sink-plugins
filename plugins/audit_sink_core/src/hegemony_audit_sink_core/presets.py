@@ -18,8 +18,8 @@ def _base_url(config: dict[str, Any]) -> str:
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise ValueError("'url' must be an https:// URL")
-    if parts.path:
-        raise ValueError("'url' is the server's base address, without a path")
+    if parts.path or parts.query or parts.fragment:
+        raise ValueError("'url' is the server's base address, without a path or query")
     return url
 
 
