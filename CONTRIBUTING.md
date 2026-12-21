@@ -239,6 +239,32 @@ the password and delete it right after, or keep project tokens and run the
 upload once per project with only that project's files. A hand upload
 carries no PEP 740 attestations.
 
+After the upload, the release workflow's `pypi-verify` job checks what PyPI
+serves, with `pypi-verify.yml` from hegemony-github-workflows: every wheel and
+sdist in the Release's `SHA256SUMS` must be on PyPI under its project and
+version with the same sha256, or the job fails. A file without PEP 740
+provenance is a warning: the 0.1.0 files were uploaded by hand and have none.
+After a hand upload, run the same check from a
+checkout of
+[hegemony-github-workflows](https://github.com/hegemony-sh/hegemony-github-workflows):
+
+```bash
+gh release download vX.Y.Z --repo hegemony-sh/hegemony-audit-sink-plugins \
+  --pattern SHA256SUMS --dir /tmp/vX.Y.Z
+python3 pypi-check/verify_pypi_release.py /tmp/vX.Y.Z/SHA256SUMS
+```
+
+Trusted publishing needs one-off setup outside this repository, done by a
+PyPI owner of each project and a repository admin:
+
+- On PyPI, each project (`hegemony-audit-sink-sdk`, `hegemony-audit-sink-core`,
+  and every new plugin project before its first release) has a trusted
+  publisher for owner `hegemony-sh`, repository
+  `hegemony-audit-sink-plugins`, workflow `release.yml` and environment
+  `pypi`. A project that does not exist yet needs a pending publisher.
+- On GitHub, the `pypi` environment allows deployments from `main` only and
+  has a required reviewer.
+
 The shared workflow is pinned by commit in `.github/workflows/release.yml`;
 a change merged to it reaches this repository through a pull request that
 bumps that SHA.

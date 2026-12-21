@@ -33,7 +33,7 @@ jobs:
     outputs:
       any: ${{ steps.scope.outputs.any }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and tags since the last release
@@ -51,10 +51,11 @@ jobs:
     needs: scope
     if: needs.scope.outputs.any == 'true'
     # Pinned to a commit, never a branch: the called workflow receives the
-    # release credential, so what runs must be the reviewed code. The comment names the branch the pin was taken from; bump
-    # the SHA in a pull request to pick up a change merged there (the
-    # workflow's own release-tools lockfile moves with it).
-    uses: hegemony-sh/hegemony-github-workflows/.github/workflows/plugin-release.yml@6dde9f5f7143caecba091a363eabc46539d437aa # main
+    # release credential, so what runs must be the reviewed code. The pin is
+    # the commit of a release tag, named in the comment; Renovate proposes the
+    # next release as a pull request (the workflow's own release-tools
+    # lockfile moves with it).
+    uses: hegemony-sh/hegemony-github-workflows/.github/workflows/plugin-release.yml@4788d3925e6e16b336597ef139a9b7018b6f09bc # v1.0.0
     # The union of what the called workflow's jobs need; it narrows per job
     # (contents: read for the release, which only checks out this repository:
     # the release commit, tag and Release are made with the App token;
@@ -142,3 +143,16 @@ jobs:
           attestations: true # PEP 740 attestations, shown on PyPI
           print-hash: true
           skip-existing: true
+
+  # skip-existing passes a run that uploaded nothing, so check what PyPI
+  # serves: every released file, with the Release's sha256. A file with no
+  # PEP 740 provenance (uploaded by hand) is a warning. The shared check needs
+  # no OIDC token, so it runs as a job of its own, pinned with plugin-release.yml.
+  pypi-verify:
+    name: PyPI
+    needs: [release, pypi]
+    uses: hegemony-sh/hegemony-github-workflows/.github/workflows/pypi-verify.yml@4788d3925e6e16b336597ef139a9b7018b6f09bc # v1.0.0
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.release.outputs.version }}
