@@ -29,8 +29,9 @@ The platform delivers at least once and in order; receivers drop repeats by
 the entry's id. How each sink reports back:
 
 - `syslog`: TCP has no acknowledgement, so a batch counts as delivered once it
-  has been written and flushed. A refused connection or a timeout is retried;
-  an untrusted certificate or a refused destination is permanent.
+  has been written and flushed. A refused connection or a timeout is retried,
+  and so is a receiver that stops reading (the connection is aborted after
+  20 seconds); an untrusted certificate or a refused destination is permanent.
 - `https` and the presets: a 2xx answer delivers the batch. 408, 425, 429 and
   5xx are retried, honouring `Retry-After`; other answers are permanent until
   the configuration changes. For Elasticsearch, the items of a bulk answer
@@ -39,6 +40,25 @@ the entry's id. How each sink reports back:
 - `otlp`: a 2xx answer delivers the batch, and records the collector reports as
   rejected are logged, not resent. 429, 502, 503 and 504 are retried (the
   codes the OTLP specification names); others are permanent.
+
+Error messages name the HTTP status and, where the receiver gives one, a short
+error code (such as Elasticsearch's error type). They never quote the
+receiver's error text, which can repeat part of the request.
+
+## Connecting
+
+Every connection starts with the platform's destination check: the platform
+looks the host name up, refuses loopback, link-local and cloud metadata
+addresses, and returns the addresses it checked. The sink connects to those
+addresses, so the name is not looked up a second time, and uses the host name
+for TLS (SNI and the certificate check) and the HTTP `Host` header. When a
+name has several addresses, the next one is tried if a connection is refused.
+
+The `https` and `otlp` sinks ignore the `HTTP_PROXY`, `HTTPS_PROXY` and
+`NO_PROXY` environment variables and do not follow redirects, so neither can
+route around the destination check. A deployment that reaches its SIEM only
+through an HTTP proxy cannot use them yet; use `syslog`, or a log forwarder
+inside the network.
 
 Each type's connection test checks the destination and TLS without sending an
 entry: `syslog` opens and closes a connection, `https` sends a `HEAD`

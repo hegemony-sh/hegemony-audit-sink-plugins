@@ -46,9 +46,15 @@ def _batch(*seqs: int, fmt: str = sdk.EventFormat.HEGEMONY_JSON) -> sdk.AuditEve
 
 
 class FakeServices:
-    def __init__(self, secrets: dict[str, str] | None = None, refuse: bool = False) -> None:
+    def __init__(
+        self,
+        secrets: dict[str, str] | None = None,
+        refuse: bool = False,
+        addresses: list[str] | None = None,
+    ) -> None:
         self.secrets = secrets or {}
         self.refuse = refuse
+        self.addresses = addresses
         self.checked: list[tuple[str, int]] = []
 
     async def resolve_secret_ref(self, ref, *, source):
@@ -67,9 +73,15 @@ class FakeServices:
         return ssl.create_default_context()
 
     def check_destination(self, host, port):
+        raise AssertionError("core sinks use resolve_destination, which returns the addresses")
+
+    async def resolve_destination(self, host, port):
         self.checked.append((host, port))
         if self.refuse:
             raise PermissionError(f"{host} resolves to 127.0.0.1, a local or metadata address")
+        if self.addresses is not None:
+            return self.addresses
+        return [host] if host[0].isdigit() else ["192.0.2.10"]
 
 
 def _ctx(config: dict[str, Any], services: FakeServices | None = None) -> sdk.AuditSinkContext:
@@ -138,6 +150,26 @@ def test_certificate_and_destination_errors_are_permanent_others_retry():
         sdk.RetryableDeliveryError,
     )
     assert isinstance(_common.connection_error(TimeoutError(), "x"), sdk.RetryableDeliveryError)
+
+
+def test_a_certificate_error_wrapped_by_httpx_is_still_permanent():
+    """httpx.ConnectError wraps httpcore.ConnectError, which wraps the SSL error."""
+    import httpcore
+
+    verify = ssl.SSLCertVerificationError(1, "verify failed")
+    verify.verify_message = "self-signed certificate"
+    inner = httpcore.ConnectError("verify failed")
+    inner.__cause__ = verify
+    outer = httpx.ConnectError("verify failed")
+    outer.__cause__ = inner
+
+    error = _common.connection_error(outer, "https")
+
+    assert isinstance(error, sdk.PermanentDeliveryError)
+    assert "self-signed certificate" in str(error)
+    timeout = httpx.ConnectTimeout("slow")
+    assert isinstance(_common.connection_error(timeout, "x"), sdk.RetryableDeliveryError)
+    assert "timed out" in str(_common.connection_error(timeout, "x"))
 
 
 def test_only_https_urls_without_credentials_are_accepted():
@@ -210,6 +242,67 @@ async def test_syslog_retries_when_the_receiver_is_down():
     with pytest.raises(sdk.RetryableDeliveryError):
         await syslog.send_batch(
             _ctx({"host": "127.0.0.1", "port": port, "transport": "tcp"}), _batch(1)
+        )
+
+
+async def test_syslog_connects_to_the_vetted_address_and_tries_the_next(monkeypatch):
+    server, port, received = await _receiver()
+    dialled: list[tuple[str, str | None]] = []
+    real_open = asyncio.open_connection
+
+    async def open_connection(host, port, *, ssl=None, server_hostname=None):
+        dialled.append((host, server_hostname))
+        return await real_open(host, port, ssl=ssl, server_hostname=server_hostname)
+
+    monkeypatch.setattr(syslog.asyncio, "open_connection", open_connection)
+    # 192.0.2.1 is TEST-NET-1, nothing answers; the dial times out quickly.
+    monkeypatch.setattr(syslog, "CONNECT_TIMEOUT_SECONDS", 0.2)
+    services = FakeServices(addresses=["192.0.2.1", "127.0.0.1"])
+    async with server:
+        ack = await syslog.send_batch(
+            _ctx({"host": "siem.example", "port": port, "transport": "tcp"}, services), _batch(1)
+        )
+
+    assert ack.accepted == 1
+    assert [host for host, _ in dialled] == ["192.0.2.1", "127.0.0.1"]
+    assert services.checked == [("siem.example", port)]
+
+
+async def test_syslog_aborts_a_receiver_that_stops_reading(monkeypatch):
+    accepted = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        accepted.set()
+        await release.wait()  # never reads
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(syslog, "WRITE_TIMEOUT_SECONDS", 0.3)
+    big = sdk.AuditEventBatch(
+        events=(_event(1, body=b"x" * 32_000_000),),
+        format=sdk.EventFormat.HEGEMONY_JSON,
+        content_type="application/json",
+    )
+    async with server:
+        with pytest.raises(sdk.RetryableDeliveryError, match="timed out"):
+            async with asyncio.timeout(5):
+                await syslog.send_batch(
+                    _ctx({"host": "127.0.0.1", "port": port, "transport": "tcp"}), big
+                )
+        assert accepted.is_set()
+        release.set()
+
+
+async def test_syslog_retries_a_name_that_does_not_resolve():
+    class Unresolved(FakeServices):
+        async def resolve_destination(self, host, port):
+            raise OSError(f"Cannot resolve {host}: Name or service not known")
+
+    with pytest.raises(sdk.RetryableDeliveryError):
+        await syslog.send_batch(
+            _ctx({"host": "siem.example", "transport": "tcp"}, Unresolved()), _batch(1)
         )
 
 
@@ -310,6 +403,67 @@ async def test_https_answers_map_to_retry_or_permanent(http, status, headers, er
         assert caught.value.retry_after == retry_after
 
 
+async def test_https_connects_to_the_vetted_address_and_keeps_the_name(http):
+    seen = http(lambda request: httpx.Response(200))
+    services = FakeServices(addresses=["2001:db8::5"])
+
+    await https.send_batch(_ctx({"url": "https://siem.example:8443/in?x=1"}, services), _batch(1))
+
+    request = seen[0]
+    assert str(request.url) == "https://[2001:db8::5]:8443/in?x=1"
+    assert request.headers["Host"] == "siem.example:8443"
+    assert request.extensions["sni_hostname"] == "siem.example"
+    assert services.checked == [("siem.example", 8443)]
+
+
+async def test_https_tries_the_next_address_when_one_refuses(http):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "192.0.2.10":
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200)
+
+    seen = http(handler)
+    services = FakeServices(addresses=["192.0.2.10", "192.0.2.11"])
+
+    ack = await https.send_batch(_ctx({"url": "https://siem.example/in"}, services), _batch(1))
+
+    assert ack.accepted == 1
+    assert [request.url.host for request in seen] == ["192.0.2.10", "192.0.2.11"]
+
+
+async def test_https_untrusted_certificate_is_permanent_and_not_retried_elsewhere(http):
+    def handler(request: httpx.Request) -> httpx.Response:
+        verify = ssl.SSLCertVerificationError(1, "verify failed")
+        verify.verify_message = "certificate has expired"
+        raise httpx.ConnectError("verify failed", request=request) from verify
+
+    seen = http(handler)
+    services = FakeServices(addresses=["192.0.2.10", "192.0.2.11"])
+
+    with pytest.raises(sdk.PermanentDeliveryError, match="certificate has expired"):
+        await https.send_batch(_ctx({"url": "https://siem.example/in"}, services), _batch(1))
+    with pytest.raises(sdk.PermanentDeliveryError, match="certificate has expired"):
+        await https.check(_ctx({"url": "https://siem.example/in"}, services))
+    assert len(seen) == 2  # one per call: the second address shares the certificate
+
+
+async def test_https_errors_never_quote_the_receivers_text(http):
+    echo = {"error": {"type": "mapper_parsing_exception", "reason": "bad value [hunter2]"}}
+    answers = [
+        httpx.Response(400, json=echo),
+        httpx.Response(500, text="echo of the request: hunter2"),
+    ]
+    http(lambda request: answers.pop(0))
+
+    with pytest.raises(sdk.PermanentDeliveryError) as caught:
+        await https.send_batch(_ctx({"url": "https://siem.example/in"}), _batch(1))
+    assert str(caught.value) == "https: HTTP 400 Bad Request (mapper_parsing_exception)"
+
+    with pytest.raises(sdk.RetryableDeliveryError) as caught:
+        await https.send_batch(_ctx({"url": "https://siem.example/in"}), _batch(1))
+    assert str(caught.value) == "https: HTTP 500 Internal Server Error"
+
+
 async def test_https_connection_failure_retries(http):
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
@@ -340,7 +494,8 @@ async def test_splunk_preset_wraps_each_event_for_hec(http):
     await https.send_batch(_ctx(config, SECRETS), _batch(1, 2))
 
     request = seen[0]
-    assert str(request.url) == "https://splunk.example:8088/services/collector/event"
+    assert str(request.url) == "https://192.0.2.10:8088/services/collector/event"
+    assert request.headers["Host"] == "splunk.example:8088"
     assert request.headers["Authorization"] == "Splunk s3cret"
     events = [json.loads(line) for line in _body(request).splitlines()]
     assert events[0] == {
@@ -359,7 +514,7 @@ async def test_elastic_preset_bulk_creates_by_id_and_counts_duplicates_as_stored
         "items": [
             {"create": {"status": 201}},
             {"create": {"status": 409, "error": {"reason": "version conflict"}}},
-            {"create": {"status": 400, "error": {"reason": "mapper_parsing_exception"}}},
+            {"create": {"status": 400, "error": {"type": "mapper_parsing_exception"}}},
         ],
     }
     seen = http(lambda request: httpx.Response(200, json=answer))
@@ -370,7 +525,8 @@ async def test_elastic_preset_bulk_creates_by_id_and_counts_duplicates_as_stored
 
     assert caught.value.accepted == 2
     request = seen[0]
-    assert str(request.url) == "https://elastic.example:9200/_bulk"
+    assert str(request.url) == "https://192.0.2.10:9200/_bulk"
+    assert request.headers["Host"] == "elastic.example:9200"
     assert request.headers["Authorization"] == "ApiKey s3cret"
     lines = [json.loads(line) for line in _body(request).splitlines()]
     assert lines[0] == {
@@ -391,6 +547,26 @@ async def test_elastic_retries_from_the_first_overloaded_item(http):
         await https.send_batch(_ctx(config, SECRETS), _batch(1, 2))
 
     assert caught.value.accepted == 1
+
+
+async def test_elastic_item_errors_name_the_type_not_the_reason(http):
+    item = {
+        "status": 400,
+        "error": {
+            "type": "document_parsing_exception",
+            "reason": "failed to parse field [target] with value [hunter2]",
+        },
+    }
+    answer = {"errors": True, "items": [{"create": {"status": 201}}, {"create": item}]}
+    http(lambda request: httpx.Response(200, json=answer))
+    config = presets.elastic_config({"url": "https://elastic.example", "api_key": TOKEN})
+
+    with pytest.raises(sdk.PermanentDeliveryError) as caught:
+        await https.send_batch(_ctx(config, SECRETS), _batch(1, 2))
+
+    assert caught.value.accepted == 1
+    assert "document_parsing_exception" in str(caught.value)
+    assert "hunter2" not in str(caught.value)
 
 
 def test_presets_refuse_a_path_or_a_bad_index():
@@ -419,6 +595,9 @@ async def test_otlp_sends_one_log_record_per_event(http):
     ack = await otlp.send_batch(_ctx(config, SECRETS), _batch(4, 5))
 
     assert ack.accepted == 2
+    assert str(seen[0].url) == "https://192.0.2.10:4318/v1/logs"
+    assert seen[0].headers["Host"] == "collector.example:4318"
+    assert seen[0].extensions["sni_hostname"] == "collector.example"
     payload = json.loads(seen[0].content)
     resource = payload["resourceLogs"][0]
     attributes = {a["key"]: a["value"] for a in resource["resource"]["attributes"]}
@@ -435,10 +614,14 @@ async def test_otlp_sends_one_log_record_per_event(http):
     [(503, sdk.RetryableDeliveryError), (400, sdk.PermanentDeliveryError)],
 )
 async def test_otlp_answers_map_to_retry_or_permanent(http, status, error):
-    http(lambda request: httpx.Response(status))
+    http(lambda request: httpx.Response(status, json={"code": 3, "message": "echo: hunter2"}))
 
-    with pytest.raises(error):
+    with pytest.raises(error) as caught:
         await otlp.send_batch(_ctx({"url": "https://collector.example/v1/logs"}), _batch(1))
+
+    assert f"HTTP {status}" in str(caught.value)
+    assert "(3)" in str(caught.value)
+    assert "hunter2" not in str(caught.value)
 
 
 def test_timestamps_keep_microseconds():

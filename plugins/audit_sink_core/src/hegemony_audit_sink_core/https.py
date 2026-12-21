@@ -47,10 +47,12 @@ from ._common import (
     config_bool,
     config_str,
     connection_error,
+    destination,
     https_url,
+    pinned_request,
+    response_detail,
     retry_after_seconds,
     secret_ref_field,
-    short,
 )
 
 SINK_TYPE = "https"
@@ -159,14 +161,38 @@ async def _headers(ctx: AuditSinkContext) -> dict[str, str]:
     return headers
 
 
-async def _client(ctx: AuditSinkContext) -> tuple[httpx.AsyncClient, str]:
+class _Target:
+    """Where a request goes: the URL, its host name and the vetted addresses."""
+
+    def __init__(self, client: httpx.AsyncClient, url: str, host: str, addresses: list[str]):
+        self.client, self.url, self.host, self.addresses = client, url, host, addresses
+
+    async def request(
+        self, method: str, headers: dict[str, str], content: bytes | None = None
+    ) -> httpx.Response:
+        try:
+            async with self.client:
+                return await pinned_request(
+                    self.client,
+                    method,
+                    self.url,
+                    host=self.host,
+                    addresses=self.addresses,
+                    headers=headers,
+                    content=content,
+                )
+        except httpx.HTTPError as exc:
+            raise connection_error(exc, "https") from exc
+
+
+async def _target(ctx: AuditSinkContext) -> _Target:
     url, host, port = https_url(ctx.config)
-    ctx.services.check_destination(host, port)
+    addresses = await destination(ctx, host, port, "https")
     tls = await client_ssl_context(ctx)
     client = httpx.AsyncClient(
         verify=tls, timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False, trust_env=False
     )
-    return client, url
+    return _Target(client, url, host, addresses)
 
 
 def _elastic_accepted(response: httpx.Response, sent: int) -> int:
@@ -184,7 +210,10 @@ def _elastic_accepted(response: httpx.Response, sent: int) -> int:
         if 200 <= status < 300 or status == 409:  # 409: stored by an earlier send
             accepted += 1
             continue
-        reason = short(str((result.get("error") or {}).get("reason", status)))
+        # Only the error type: the reason can quote the value it could not parse.
+        error = result.get("error")
+        kind = error.get("type") if isinstance(error, dict) else None
+        reason = f"status {status}" + (f" ({kind})" if isinstance(kind, str) and kind else "")
         if status == 429 or status >= 500:
             raise RetryableDeliveryError(f"https: Elasticsearch: {reason}", accepted=accepted)
         raise PermanentDeliveryError(
@@ -197,8 +226,7 @@ def _raise_for_status(response: httpx.Response) -> None:
     status = response.status_code
     if 200 <= status < 300:
         return
-    detail = short(response.text) if response.text else response.reason_phrase
-    message = f"https: HTTP {status}: {detail}"
+    message = f"https: {response_detail(response)}"
     if status in _RETRYABLE_STATUS or status >= 500:
         raise RetryableDeliveryError(
             message, retry_after=retry_after_seconds(response.headers.get("Retry-After"))
@@ -210,19 +238,14 @@ async def send_batch(ctx: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
     try:
         body, content_type = build_body(ctx.config, batch, instance_id=ctx.instance_id)
         headers = await _headers(ctx)
-        client, url = await _client(ctx)
-    except (ValueError, PermissionError) as exc:
+        target = await _target(ctx)
+    except ValueError as exc:
         raise PermanentDeliveryError(f"https: {exc}") from exc
     headers["Content-Type"] = content_type
     if config_bool(ctx.config, "gzip", True):
         body = gzip.compress(body, compresslevel=6)
         headers["Content-Encoding"] = "gzip"
-    try:
-        async with client:
-            response = await client.post(url, content=body, headers=headers)
-    except httpx.HTTPError as exc:
-        cause = exc.__cause__ or exc.__context__ or exc
-        raise connection_error(cause if isinstance(cause, OSError) else exc, "https") from exc
+    response = await target.request("POST", headers, body)
     _raise_for_status(response)
     if config_str(ctx.config, "envelope", "ndjson") == "elastic_bulk":
         return BatchAck(accepted=_elastic_accepted(response, len(batch.events)))
@@ -233,15 +256,10 @@ async def check(ctx: AuditSinkContext) -> None:
     """Connect, complete TLS and send a HEAD request; refused credentials fail it."""
     try:
         headers = await _headers(ctx)
-        client, url = await _client(ctx)
-    except (ValueError, PermissionError) as exc:
+        target = await _target(ctx)
+    except ValueError as exc:
         raise PermanentDeliveryError(f"https: {exc}") from exc
-    try:
-        async with client:
-            response = await client.head(url, headers=headers)
-    except httpx.HTTPError as exc:
-        cause = exc.__cause__ or exc.__context__ or exc
-        raise connection_error(cause if isinstance(cause, OSError) else exc, "https") from exc
+    response = await target.request("HEAD", headers)
     if response.status_code in (401, 403):
         raise PermanentDeliveryError(f"https: HTTP {response.status_code}: credentials refused")
     if response.status_code >= 500:

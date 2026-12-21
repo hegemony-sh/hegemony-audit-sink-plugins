@@ -43,10 +43,12 @@ from ._common import (
     config_bool,
     config_str,
     connection_error,
+    destination,
     https_url,
+    pinned_request,
+    response_detail,
     retry_after_seconds,
     secret_ref_field,
-    short,
 )
 
 logger = logging.getLogger(__name__)
@@ -151,11 +153,41 @@ def build_body(config: dict[str, Any], batch: AuditEventBatch, *, instance_id: s
     return json.dumps(request, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-async def _prepare(ctx: AuditSinkContext) -> tuple[httpx.AsyncClient, str, dict[str, str]]:
+class _Request:
+    """A prepared export: client, URL, host name, vetted addresses and headers."""
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        host: str,
+        addresses: list[str],
+        headers: dict[str, str],
+    ) -> None:
+        self.client, self.url, self.host = client, url, host
+        self.addresses, self.headers = addresses, headers
+
+    async def post(self, content: bytes) -> httpx.Response:
+        try:
+            async with self.client:
+                return await pinned_request(
+                    self.client,
+                    "POST",
+                    self.url,
+                    host=self.host,
+                    addresses=self.addresses,
+                    headers=self.headers,
+                    content=content,
+                )
+        except httpx.HTTPError as exc:
+            raise connection_error(exc, "otlp") from exc
+
+
+async def _prepare(ctx: AuditSinkContext) -> _Request:
     try:
         url, host, port = https_url(ctx.config)
-        ctx.services.check_destination(host, port)
-        headers = {"User-Agent": "hegemony-audit-sink"}
+        addresses = await destination(ctx, host, port, "otlp")
+        headers = {"User-Agent": "hegemony-audit-sink", "Content-Type": "application/json"}
         ref = ctx.services.validate_secret_ref(ctx.config.get("token"), field_name="token")
         token = await ctx.services.resolve_secret_ref(ref, source="audit_sink.otlp")
         if token:
@@ -163,27 +195,21 @@ async def _prepare(ctx: AuditSinkContext) -> tuple[httpx.AsyncClient, str, dict[
             name = config_str(ctx.config, "header_name", "Authorization") or "Authorization"
             headers[name] = f"{prefix} {token}" if prefix else token
         tls = await client_ssl_context(ctx)
-    except (ValueError, PermissionError) as exc:
+    except ValueError as exc:
         raise PermanentDeliveryError(f"otlp: {exc}") from exc
     client = httpx.AsyncClient(
         verify=tls, timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False, trust_env=False
     )
-    return client, url, headers
+    return _Request(client, url, host, addresses, headers)
 
 
 async def send_batch(ctx: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
     body = build_body(ctx.config, batch, instance_id=ctx.instance_id)
-    client, url, headers = await _prepare(ctx)
-    headers["Content-Type"] = "application/json"
+    request = await _prepare(ctx)
     if config_bool(ctx.config, "gzip", True):
         body = gzip.compress(body, compresslevel=6)
-        headers["Content-Encoding"] = "gzip"
-    try:
-        async with client:
-            response = await client.post(url, content=body, headers=headers)
-    except httpx.HTTPError as exc:
-        cause = exc.__cause__ or exc.__context__ or exc
-        raise connection_error(cause if isinstance(cause, OSError) else exc, "otlp") from exc
+        request.headers["Content-Encoding"] = "gzip"
+    response = await request.post(body)
     status = response.status_code
     if 200 <= status < 300:
         try:
@@ -195,9 +221,7 @@ async def send_batch(ctx: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
                 "OTLP collector rejected %d of %d audit records", rejected, len(batch.events)
             )
         return BatchAck(accepted=len(batch.events))
-    message = (
-        f"otlp: HTTP {status}: {short(response.text) if response.text else response.reason_phrase}"
-    )
+    message = f"otlp: {response_detail(response)}"
     if status in _RETRYABLE_STATUS:
         raise RetryableDeliveryError(
             message, retry_after=retry_after_seconds(response.headers.get("Retry-After"))
@@ -207,14 +231,8 @@ async def send_batch(ctx: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
 
 async def check(ctx: AuditSinkContext) -> None:
     """Send an empty export request: a collector answers it without storing anything."""
-    client, url, headers = await _prepare(ctx)
-    headers["Content-Type"] = "application/json"
-    try:
-        async with client:
-            response = await client.post(url, content=b'{"resourceLogs":[]}', headers=headers)
-    except httpx.HTTPError as exc:
-        cause = exc.__cause__ or exc.__context__ or exc
-        raise connection_error(cause if isinstance(cause, OSError) else exc, "otlp") from exc
+    request = await _prepare(ctx)
+    response = await request.post(b'{"resourceLogs":[]}')
     if response.status_code >= 300:
         raise PermanentDeliveryError(f"otlp: HTTP {response.status_code}")
 

@@ -3,16 +3,20 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Pieces the core sinks share: config schema fragments and error mapping."""
+"""Pieces the core sinks share: config schema fragments, connecting and error mapping."""
 
 from __future__ import annotations
 
 import email.utils
 import math
+import re
 import ssl
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
+
+import httpx
 
 from hegemony_audit_sink_sdk import (
     AuditSinkContext,
@@ -20,8 +24,10 @@ from hegemony_audit_sink_sdk import (
     RetryableDeliveryError,
 )
 
-#: Longest response text quoted in an error.
+#: Longest text quoted in an error.
 MAX_DETAIL_CHARS = 300
+#: An error code a receiver may name in its answer, safe to quote: no event content.
+_ERROR_CODE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 
 def secret_ref_field(title: str, description: str) -> dict[str, Any]:
@@ -105,17 +111,111 @@ def short(text: str) -> str:
     return text if len(text) <= MAX_DETAIL_CHARS else text[: MAX_DETAIL_CHARS - 1] + "…"
 
 
+def _chain(exc: BaseException) -> Iterator[BaseException]:
+    """``exc`` and the exceptions behind it (``__cause__``, else ``__context__``)."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
 def connection_error(exc: BaseException, where: str) -> Exception:
-    """A delivery error for a failed connection: certificate problems are permanent."""
-    if isinstance(exc, PermissionError):
-        return PermanentDeliveryError(f"{where}: {exc}")
-    if isinstance(exc, ssl.SSLCertVerificationError):
-        return PermanentDeliveryError(f"{where}: TLS certificate not trusted: {exc.verify_message}")
-    if isinstance(exc, ssl.SSLError):
-        return PermanentDeliveryError(f"{where}: TLS failed: {exc.reason or exc}")
-    if isinstance(exc, TimeoutError):
+    """A delivery error for a failed connection: refusals and TLS problems are permanent.
+
+    HTTPX and asyncio wrap the error that matters (``httpx.ConnectError``
+    around ``httpcore.ConnectError`` around ``ssl.SSLCertVerificationError``),
+    so the whole chain is searched, most specific kind first.
+    """
+    chain = list(_chain(exc))
+
+    def first(kind: type[BaseException]) -> Any:
+        return next((item for item in chain if isinstance(item, kind)), None)
+
+    if (found := first(PermissionError)) is not None:
+        return PermanentDeliveryError(f"{where}: {found}")
+    if (found := first(ssl.SSLCertVerificationError)) is not None:
+        return PermanentDeliveryError(
+            f"{where}: TLS certificate not trusted: {found.verify_message}"
+        )
+    if (found := first(ssl.SSLError)) is not None:
+        return PermanentDeliveryError(f"{where}: TLS failed: {found.reason or found}")
+    if first(TimeoutError) is not None or first(httpx.TimeoutException) is not None:
         return RetryableDeliveryError(f"{where}: timed out")
-    if isinstance(exc, OSError):
-        reason = exc.strerror or type(exc).__name__
-        return RetryableDeliveryError(f"{where}: {reason}")
+    if (found := first(OSError)) is not None:
+        return RetryableDeliveryError(f"{where}: {found.strerror or type(found).__name__}")
     return RetryableDeliveryError(f"{where}: {type(exc).__name__}")
+
+
+async def destination(ctx: AuditSinkContext, host: str, port: int, where: str) -> list[str]:
+    """The addresses the platform vetted for ``host``; connect only to these."""
+    try:
+        addresses = await ctx.services.resolve_destination(host, port)
+    except Exception as exc:
+        raise connection_error(exc, where) from exc
+    if not addresses:
+        raise RetryableDeliveryError(f"{where}: {host} has no address")
+    return list(addresses)
+
+
+def response_detail(response: httpx.Response) -> str:
+    """What an error may say about a refused request: the status and an error code.
+
+    A receiver's error text can quote the request (Elasticsearch, for one,
+    shows the value of a field it could not parse), and a delivery error must
+    never carry event content. So only a short code is kept: Elasticsearch's
+    ``error.type``, Splunk's numeric ``code`` or an OTLP ``code``.
+    """
+    detail = f"HTTP {response.status_code}"
+    if response.reason_phrase:
+        detail += f" {response.reason_phrase}"
+    try:
+        payload = response.json()
+    except ValueError:
+        return detail
+    if not isinstance(payload, dict):
+        return detail
+    error = payload.get("error")
+    code = error.get("type") if isinstance(error, dict) else payload.get("code")
+    if isinstance(code, int) and not isinstance(code, bool):
+        code = str(code)
+    if isinstance(code, str) and _ERROR_CODE.match(code):
+        detail += f" ({code})"
+    return detail
+
+
+async def pinned_request(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    host: str,
+    addresses: list[str],
+    headers: dict[str, str],
+    content: bytes | None = None,
+) -> httpx.Response:
+    """Send to the first of ``addresses`` that accepts a connection.
+
+    The URL's host is swapped for the vetted address, so nothing resolves the
+    name again; SNI, the certificate check and the ``Host`` header still use
+    the name.
+    """
+    target = httpx.URL(url)
+    headers = {**headers, "Host": target.netloc.decode("ascii")}
+    last: httpx.ConnectError | None = None
+    for address in addresses:
+        try:
+            return await client.request(
+                method,
+                target.copy_with(host=address),
+                headers=headers,
+                content=content,
+                extensions={"sni_hostname": host},
+            )
+        except httpx.ConnectError as exc:
+            if isinstance(connection_error(exc, ""), PermanentDeliveryError):
+                raise  # a TLS refusal: another address of the same name will not help
+            last = exc
+    assert last is not None
+    raise last

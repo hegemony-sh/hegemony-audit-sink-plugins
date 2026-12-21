@@ -12,14 +12,16 @@ line. ``MSGID`` is the event type and the structured data names the entry's
 ``seq`` and ``id`` so a receiver can order and de-duplicate.
 
 TCP gives no application-level acknowledgement: a batch counts as accepted
-once it has been written and flushed. Plain TCP sends the audit log in clear
-text; use it only on a trusted network or for a local test receiver.
+once it has been written and flushed. Writing and closing are bounded by
+``WRITE_TIMEOUT_SECONDS`` and ``CLOSE_TIMEOUT_SECONDS``: a receiver that stops
+reading gets the connection aborted, and the batch is retried. Plain TCP sends
+the audit log in clear text; use it only on a trusted network or for a local
+test receiver.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from datetime import UTC
 from typing import Any
 
@@ -32,7 +34,14 @@ from hegemony_audit_sink_sdk import (
     PermanentDeliveryError,
 )
 
-from ._common import TLS_CLIENT_FIELDS, client_ssl_context, config_int, config_str, connection_error
+from ._common import (
+    TLS_CLIENT_FIELDS,
+    client_ssl_context,
+    config_int,
+    config_str,
+    connection_error,
+    destination,
+)
 
 SINK_TYPE = "syslog"
 #: Private-use structured data ID (RFC 5424 section 7.2.2 needs an enterprise number
@@ -41,6 +50,10 @@ SD_ID = "hegemony@32473"
 #: Facility 13, "log audit".
 DEFAULT_FACILITY = 13
 CONNECT_TIMEOUT_SECONDS = 10.0
+#: Longest a batch may take to write and flush once connected.
+WRITE_TIMEOUT_SECONDS = 20.0
+#: Longest a graceful close may wait for buffered data before the connection is aborted.
+CLOSE_TIMEOUT_SECONDS = 5.0
 
 CONFIG_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -123,49 +136,76 @@ def _settings(ctx: AuditSinkContext) -> tuple[str, int, str, int, str]:
 
 async def _connect(
     ctx: AuditSinkContext, host: str, port: int, transport: str
-) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+) -> asyncio.StreamWriter:
+    """A connection to the first vetted address of ``host`` that answers."""
     where = f"syslog {host}:{port}"
+    addresses = await destination(ctx, host, port, where)
     try:
-        ctx.services.check_destination(host, port)
         tls = await client_ssl_context(ctx) if transport == "tls" else None
-        async with asyncio.timeout(CONNECT_TIMEOUT_SECONDS):
-            return await asyncio.open_connection(
-                host, port, ssl=tls, server_hostname=host if tls else None
-            )
     except ValueError as exc:
         raise PermanentDeliveryError(f"{where}: {exc}") from exc
     except Exception as exc:
         raise connection_error(exc, where) from exc
+    last: Exception | None = None
+    for address in addresses:
+        try:
+            async with asyncio.timeout(CONNECT_TIMEOUT_SECONDS):
+                # TLS checks the certificate against the name, not the address.
+                _, writer = await asyncio.open_connection(
+                    address, port, ssl=tls, server_hostname=host if tls else None
+                )
+            return writer
+        except Exception as exc:
+            error = connection_error(exc, where)
+            if isinstance(error, PermanentDeliveryError):
+                raise error from exc
+            last = exc
+    assert last is not None
+    raise connection_error(last, where) from last
 
 
-async def _close(writer: asyncio.StreamWriter) -> None:
+async def _close(writer: asyncio.StreamWriter, *, abort: bool = False) -> None:
+    """Close the connection; abort it when told to or when closing stalls."""
+    if abort:
+        writer.transport.abort()
+        return
     writer.close()
-    with contextlib.suppress(Exception):
-        await writer.wait_closed()
+    try:
+        async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
+            await writer.wait_closed()
+    except TimeoutError:
+        writer.transport.abort()
+    except Exception:  # noqa: S110 - the batch is written; a failed close changes nothing
+        pass
 
 
 async def send_batch(ctx: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
     """Write every event of the batch on one connection, then close it."""
     host, port, transport, facility, app_name = _settings(ctx)
-    _, writer = await _connect(ctx, host, port, transport)
+    writer = await _connect(ctx, host, port, transport)
+    failed = True
     try:
         frames = b"".join(
             format_message(event, facility=facility, hostname=ctx.instance_id, app_name=app_name)
             for event in batch.events
         )
-        writer.write(frames)
-        await writer.drain()
+        async with asyncio.timeout(WRITE_TIMEOUT_SECONDS):
+            writer.write(frames)
+            await writer.drain()
+        failed = False
     except Exception as exc:
         raise connection_error(exc, f"syslog {host}:{port}") from exc
     finally:
-        await _close(writer)
+        # A failed or cancelled write aborts: a graceful close would wait for
+        # a receiver that has stopped reading.
+        await _close(writer, abort=failed)
     return BatchAck(accepted=len(batch.events))
 
 
 async def check(ctx: AuditSinkContext) -> None:
     """Open a connection (and a TLS session) and close it again."""
     host, port, transport, _, _ = _settings(ctx)
-    _, writer = await _connect(ctx, host, port, transport)
+    writer = await _connect(ctx, host, port, transport)
     await _close(writer)
 
 
