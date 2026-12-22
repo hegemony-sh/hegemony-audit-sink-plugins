@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 (2026-12-22)
+
+### Bug fixes
+
+- retry timeouts and hang-ups on TLS connections (a864678)
+
+
 ## 0.2.0 (2026-12-21)
 
 ### Features

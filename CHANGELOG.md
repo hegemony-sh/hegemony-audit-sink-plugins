@@ -1,3 +1,17 @@
+## [0.2.1](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/compare/v0.2.0...v0.2.1) (2026-12-22)
+
+### Bug Fixes
+
+* **core:** retry timeouts and hang-ups on TLS connections ([a864678](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/commit/a8646784a3e85555a5b3c53215d656b49e758a41))
+
+
+### Package versions at this tag
+
+| Package | Version | Published by this release |
+| --- | --- | --- |
+| `hegemony-audit-sink-sdk` | 0.2.0 |  |
+| `hegemony-audit-sink-core` | 0.2.1 | yes |
+
 ## [0.2.0](https://github.com/hegemony-sh/hegemony-audit-sink-plugins/compare/v0.1.0...v0.2.0) (2026-12-21)
 
 ### Features

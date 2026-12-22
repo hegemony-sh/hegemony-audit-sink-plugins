@@ -5,7 +5,7 @@
 
 [project]
 name = "hegemony-audit-sink-core"
-version = "0.2.0"
+version = "0.2.1"
 description = "Core audit sinks for Hegemony: syslog, HTTPS (Splunk, Elastic) and OTLP"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
