@@ -122,14 +122,25 @@ def _chain(exc: BaseException) -> Iterator[BaseException]:
         current = current.__cause__ or current.__context__
 
 
+_TLS_WAITING = (ssl.SSLWantReadError, ssl.SSLWantWriteError)
+_TLS_HUNG_UP = (ssl.SSLEOFError, ssl.SSLZeroReturnError)
+
+
 def connection_error(exc: BaseException, where: str) -> Exception:
     """A delivery error for a failed connection: refusals and TLS problems are permanent.
 
     HTTPX and asyncio wrap the error that matters (``httpx.ConnectError``
     around ``httpcore.ConnectError`` around ``ssl.SSLCertVerificationError``),
     so the whole chain is searched, most specific kind first.
+
+    Not every ``ssl.SSLError`` is a TLS problem. A TLS connection waits for
+    its peer by raising ``SSLWantReadError``, so a plain timeout has one in its
+    chain, and a peer that hangs up shows as ``SSLEOFError``. Both are worth a
+    retry.
     """
-    chain = list(_chain(exc))
+    raised = list(_chain(exc))
+    hung_up = any(isinstance(item, _TLS_HUNG_UP) for item in raised)
+    chain = [item for item in raised if not isinstance(item, _TLS_WAITING + _TLS_HUNG_UP)]
 
     def first(kind: type[BaseException]) -> Any:
         return next((item for item in chain if isinstance(item, kind)), None)
@@ -144,6 +155,8 @@ def connection_error(exc: BaseException, where: str) -> Exception:
         return PermanentDeliveryError(f"{where}: TLS failed: {found.reason or found}")
     if first(TimeoutError) is not None or first(httpx.TimeoutException) is not None:
         return RetryableDeliveryError(f"{where}: timed out")
+    if hung_up:
+        return RetryableDeliveryError(f"{where}: the receiver closed the TLS connection")
     if (found := first(OSError)) is not None:
         return RetryableDeliveryError(f"{where}: {found.strerror or type(found).__name__}")
     return RetryableDeliveryError(f"{where}: {type(exc).__name__}")

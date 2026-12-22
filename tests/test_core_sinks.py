@@ -181,6 +181,60 @@ def test_a_certificate_error_wrapped_by_httpx_is_still_permanent():
     assert "timed out" in str(_common.connection_error(timeout, "x"))
 
 
+def _handshake_error(received: bytes = b"", *, closed: bool = False) -> ssl.SSLError:
+    """The error a TLS client raises after ``received``, and a hang-up when ``closed``."""
+    incoming = ssl.MemoryBIO()
+    client = ssl.create_default_context().wrap_bio(
+        incoming, ssl.MemoryBIO(), server_hostname="siem.example"
+    )
+    incoming.write(received)
+    if closed:
+        incoming.write_eof()
+    with pytest.raises(ssl.SSLError) as caught:
+        client.do_handshake()
+    return caught.value
+
+
+def _raised_over(outer: BaseException, *behind: BaseException) -> BaseException:
+    """``outer`` with the exceptions it was raised over, as a TLS connection leaves them."""
+    current = outer
+    for item in behind:
+        current.__context__ = item
+        current = item
+    return outer
+
+
+@pytest.mark.parametrize("outer", [httpx.ReadTimeout("slow"), httpx.ConnectTimeout("slow")])
+def test_a_timeout_on_a_tls_connection_is_retried(outer):
+    """TLS waits for data by raising SSLWantReadError, so a timeout has one behind it."""
+    waiting = _handshake_error()
+    assert isinstance(waiting, ssl.SSLWantReadError)
+
+    error = _common.connection_error(_raised_over(outer, TimeoutError(), waiting), "https")
+
+    assert isinstance(error, sdk.RetryableDeliveryError)
+    assert str(error) == "https: timed out"
+
+
+def test_a_receiver_that_hangs_up_in_the_tls_handshake_is_retried():
+    """A receiver or load balancer that is restarting does this."""
+    hung_up = _handshake_error(closed=True)
+
+    error = _common.connection_error(_raised_over(httpx.ConnectError(""), hung_up), "https")
+
+    assert isinstance(error, sdk.RetryableDeliveryError)
+    assert str(error) == "https: the receiver closed the TLS connection"
+
+
+def test_a_receiver_that_does_not_speak_tls_is_permanent():
+    plain_text = _handshake_error(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+
+    error = _common.connection_error(_raised_over(httpx.ConnectError(""), plain_text), "https")
+
+    assert isinstance(error, sdk.PermanentDeliveryError)
+    assert "TLS failed" in str(error)
+
+
 def test_only_https_urls_without_credentials_are_accepted():
     assert _common.https_url({"url": "https://siem.example:8443/in"})[1:] == ("siem.example", 8443)
     with pytest.raises(ValueError, match="https://"):

@@ -26,12 +26,16 @@ references the platform resolves, never values in the configuration.
 ## Delivery
 
 The platform delivers at least once and in order; receivers drop repeats by
-the entry's id. How each sink reports back:
+the entry's id.
+
+Every sink retries a refused connection, a timeout and a receiver that hangs up
+during the TLS handshake. An untrusted certificate, a receiver that does not
+speak TLS and a refused destination are permanent: the sink stops until its
+configuration changes. How each sink reports back:
 
 - `syslog`: TCP has no acknowledgement, so a batch counts as delivered once it
-  has been written and flushed. A refused connection or a timeout is retried,
-  and so is a receiver that stops reading (the connection is aborted after
-  20 seconds); an untrusted certificate or a refused destination is permanent.
+  has been written and flushed. A receiver that stops reading is retried (the
+  connection is aborted after 20 seconds).
 - `https` and the presets: a 2xx answer delivers the batch. 408, 425, 429 and
   5xx are retried, honouring `Retry-After`; other answers are permanent until
   the configuration changes. For Elasticsearch, the items of a bulk answer
