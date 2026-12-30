@@ -262,9 +262,51 @@ PyPI owner of each project and a repository admin:
   publisher for owner `hegemony-sh`, repository
   `hegemony-audit-sink-plugins`, workflow `release.yml` and environment
   `pypi`. A project that does not exist yet needs a pending publisher.
-- On GitHub, the `pypi` environment allows deployments from `main` only and
-  has a required reviewer.
+- On GitHub, the `pypi` environment allows deployments from `main` and the
+  maintenance branches (`*.*.x`) only and has a required reviewer.
 
 The shared workflow is pinned by commit in `.github/workflows/release.yml`;
 a change merged to it reaches this repository through a pull request that
 bumps that SHA.
+
+### Maintenance branches
+
+Fixes are released from `main`. A maintenance branch, named `X.Y.x` (`0.2.x`
+for the 0.2 releases), is created only when it is needed: a Hegemony
+long-term-support line needs a security fix, and it cannot move to the newest
+release of this repository. The platform's
+[security policy](https://github.com/hegemony-sh/hegemony/blob/main/SECURITY.md#supported-versions)
+says which lines are supported.
+
+A maintenance branch takes the security fix, what the fix needs to work, and
+repairs that keep the branch buildable. It releases patch versions only:
+semantic-release refuses a `feat` or a breaking change there, because the
+version would leave the `X.Y` range.
+
+1. Check that `main` has already released a newer minor version. Until it has,
+   semantic-release refuses to release from the branch, and the fix belongs on
+   `main`.
+2. Create the branch from the last tag of that minor version (`v0.2.1` here):
+
+   ```bash
+   git fetch origin --tags
+   git push origin 'refs/tags/v0.2.1^{commit}:refs/heads/0.2.x'
+   ```
+
+3. A repository admin protects the branch with the same rules and required
+   checks as `main`, keeps the release GitHub App as a bypass actor, and
+   allows the branch in the `pypi` environment. Rules for the pattern `*.*.x`
+   cover every later branch too.
+4. Open a pull request into the branch with the fix, cherry-picked with
+   `git cherry-pick -x`. When the tag is older than this section, first
+   cherry-pick the commit that added it: the workflows and `.releaserc.json`
+   run as they are on the branch.
+5. Start the release on the branch:
+
+   ```bash
+   gh workflow run release.yml --ref 0.2.x
+   ```
+
+6. Check that the newest release still has GitHub's "Latest" mark, and set it
+   back if it moved: `gh release edit <newest tag> --latest`.
+7. Move the plugin pin on the platform's `N.x` branch to the new tag.
